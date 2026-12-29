@@ -235,61 +235,56 @@ static int check_mmc_is_sdcard (const char* mmc_type_path)
 
 // Gather mount point and other info from fstab, find the right block
 // path where sdcard is mounted, and try mounting it.
+static void do_sdcard_unmount() {
+  if (volume_for_mount_point(SDCARD_ROOT) != nullptr) {
+    ensure_path_unmounted(SDCARD_ROOT);
+  } else {
+    umount(SDCARD_ROOT);
+  }
+}
+
 static int do_sdcard_mount() {
   int rc = 0;
+  std::string mount_point = SDCARD_ROOT;
+  std::string fs_type = "vfat";
+  unsigned long flags = MS_RDONLY;
+  std::string fs_options;
 
-  Volume *v = volume_for_mount_point("/sdcard");
-  if (v == nullptr) {
-    LOG(ERROR) << "Unknown volume for /sdcard. Check fstab\n";
-    goto error;
-  }
-  if (strncmp(v->fs_type.c_str(), "vfat", sizeof("vfat")) && strncmp(v->fs_type.c_str(), "exfat", sizeof("exfat"))) {
-    LOG(ERROR) << "Unsupported format on the sdcard: "
-               << v->fs_type.c_str() << "\n";
-    goto error;
+  Volume *v = volume_for_mount_point(SDCARD_ROOT);
+  if (v != nullptr) {
+    if (strncmp(v->fs_type.c_str(), "vfat", sizeof("vfat")) &&
+        strncmp(v->fs_type.c_str(), "exfat", sizeof("exfat"))) {
+      LOG(ERROR) << "Unsupported format on the sdcard: " << v->fs_type.c_str() << "\n";
+      goto error;
+    }
+    mount_point = v->mount_point;
+    fs_type = v->fs_type;
+    flags = v->flags;
+    fs_options = v->fs_options;
+  } else {
+    // Devices using voldmanaged SD entries (e.g. MediaTek) omit a static /sdcard fstab entry.
+    mkdir(mount_point.c_str(), 0755);
   }
 
   if (check_mmc_is_sdcard(MMC_0_TYPE_PATH) == 0) {
     LOG(INFO) << "Mounting sdcard on " << SDCARD_BLK_0_PATH;
-    rc = mount(SDCARD_BLK_0_PATH,
-               v->mount_point.c_str(),
-               v->fs_type.c_str(),
-               v->flags,
-               v->fs_options.c_str());
+    rc = mount(SDCARD_BLK_0_PATH, mount_point.c_str(), fs_type.c_str(), flags, fs_options.c_str());
     if (rc) {
-        LOG(INFO) << "Failed to mount sdcard as vfat. Trying exfat";
-        rc = mount(SDCARD_BLK_0_PATH,
-                   v->mount_point.c_str(),
-                   "exfat",
-                   v->flags,
-                   v->fs_options.c_str());
+      LOG(INFO) << "Failed to mount sdcard as " << fs_type << ". Trying exfat";
+      rc = mount(SDCARD_BLK_0_PATH, mount_point.c_str(), "exfat", flags, fs_options.c_str());
     }
-  }
-  else if (check_mmc_is_sdcard(MMC_1_TYPE_PATH) == 0) {
+  } else if (check_mmc_is_sdcard(MMC_1_TYPE_PATH) == 0) {
     LOG(INFO) << "Mounting sdcard on " << SDCARD_BLK_1_PATH;
-    rc = mount(SDCARD_BLK_1_PATH,
-               v->mount_point.c_str(),
-               v->fs_type.c_str(),
-               v->flags,
-               v->fs_options.c_str());
+    rc = mount(SDCARD_BLK_1_PATH, mount_point.c_str(), fs_type.c_str(), flags, fs_options.c_str());
     if (rc) {
-        LOG(INFO) << "Failed to mount sdcard as vfat. Trying exfat";
-        rc = mount(SDCARD_BLK_1_PATH,
-                   v->mount_point.c_str(),
-                   "exfat",
-                   v->flags,
-                   v->fs_options.c_str());
+      LOG(INFO) << "Failed to mount sdcard as " << fs_type << ". Trying exfat";
+      rc = mount(SDCARD_BLK_1_PATH, mount_point.c_str(), "exfat", flags, fs_options.c_str());
     }
-  }
-  else if (check_mmc_is_sdcard(SDEXPRESS_0_TYPE_PATH) == 0) {
+  } else if (check_mmc_is_sdcard(SDEXPRESS_0_TYPE_PATH) == 0) {
     LOG(INFO) << "Mounting sdexpress on " << SDEXPRESS_BLK_0_PATH;
-    rc = mount(SDEXPRESS_BLK_0_PATH,
-               v->mount_point.c_str(),
-               v->fs_type.c_str(),
-               v->flags,
-               v->fs_options.c_str());
-  }
-  else {
+    rc = mount(SDEXPRESS_BLK_0_PATH, mount_point.c_str(), fs_type.c_str(), flags,
+               fs_options.c_str());
+  } else {
     LOG(ERROR) << "Unable to get the block path for sdcard.";
     goto error;
   }
@@ -317,7 +312,7 @@ InstallResult ApplyFromSdcard(Device* device) {
   std::string path = BrowseDirectory(SDCARD_ROOT, device, ui);
   if (path.empty()) {
     LOG(ERROR) << "\n-- No package file selected.\n";
-    ensure_path_unmounted(SDCARD_ROOT);
+    do_sdcard_unmount();
     return INSTALL_NONE;
   }
 
@@ -330,6 +325,6 @@ InstallResult ApplyFromSdcard(Device* device) {
   SetSdcardUpdateBootloaderMessage();
 
   auto result = InstallWithFuseFromPath(path, device);
-  ensure_path_unmounted(SDCARD_ROOT);
+  do_sdcard_unmount();
   return result;
 }

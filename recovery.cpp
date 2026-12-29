@@ -376,59 +376,47 @@ static int check_mmc_is_sdcard (const char* mmc_type_path)
 static int do_sdcard_mount(RecoveryUI* ui)
 {
   int rc = 0;
+  std::string mount_point = "/sdcard";
+  std::string fs_type = "vfat";
+  unsigned long flags = MS_RDONLY;
+  std::string fs_options;
+
   ui->Print("Update via sdcard. Mounting sdcard\n");
   Volume *v = volume_for_mount_point("/sdcard");
-  if (v == nullptr) {
-          ui->Print("Unknown volume for /sdcard. Check fstab\n");
-          goto error;
-  }
-  if (strncmp(v->fs_type.c_str(), "vfat", sizeof("vfat")) && strncmp(v->fs_type.c_str(), "exfat", sizeof("exfat"))) {
-          ui->Print("Unsupported format on the sdcard: %s\n",
-                          v->fs_type.c_str());
-          goto error;
+  if (v != nullptr) {
+    if (strncmp(v->fs_type.c_str(), "vfat", sizeof("vfat")) &&
+        strncmp(v->fs_type.c_str(), "exfat", sizeof("exfat"))) {
+      ui->Print("Unsupported format on the sdcard: %s\n", v->fs_type.c_str());
+      goto error;
+    }
+    mount_point = v->mount_point;
+    fs_type = v->fs_type;
+    flags = v->flags;
+    fs_options = v->fs_options;
+  } else {
+    // Devices using voldmanaged SD entries (e.g. MediaTek) omit a static /sdcard fstab entry.
+    mkdir(mount_point.c_str(), 0755);
   }
 
   if (check_mmc_is_sdcard(MMC_0_TYPE_PATH) == 0) {
     LOG(INFO) << "Mounting sdcard on " << SDCARD_BLK_0_PATH;
-    rc = mount(SDCARD_BLK_0_PATH,
-               v->mount_point.c_str(),
-               v->fs_type.c_str(),
-               v->flags,
-               v->fs_options.c_str());
+    rc = mount(SDCARD_BLK_0_PATH, mount_point.c_str(), fs_type.c_str(), flags, fs_options.c_str());
     if (rc) {
-        LOG(INFO) << "Failed to mount sdcard as vfat. Trying exfat";
-        rc = mount(SDCARD_BLK_0_PATH,
-                   v->mount_point.c_str(),
-                   "exfat",
-                   v->flags,
-                   v->fs_options.c_str());
+      LOG(INFO) << "Failed to mount sdcard as " << fs_type << ". Trying exfat";
+      rc = mount(SDCARD_BLK_0_PATH, mount_point.c_str(), "exfat", flags, fs_options.c_str());
     }
-  }
-  else if (check_mmc_is_sdcard(MMC_1_TYPE_PATH) == 0) {
+  } else if (check_mmc_is_sdcard(MMC_1_TYPE_PATH) == 0) {
     LOG(INFO) << "Mounting sdcard on " << SDCARD_BLK_1_PATH;
-    rc = mount(SDCARD_BLK_1_PATH,
-               v->mount_point.c_str(),
-               v->fs_type.c_str(),
-               v->flags,
-               v->fs_options.c_str());
+    rc = mount(SDCARD_BLK_1_PATH, mount_point.c_str(), fs_type.c_str(), flags, fs_options.c_str());
     if (rc) {
-        LOG(INFO) << "Failed to mount sdcard as vfat. Trying exfat";
-        rc = mount(SDCARD_BLK_1_PATH,
-                   v->mount_point.c_str(),
-                   "exfat",
-                   v->flags,
-                   v->fs_options.c_str());
+      LOG(INFO) << "Failed to mount sdcard as " << fs_type << ". Trying exfat";
+      rc = mount(SDCARD_BLK_1_PATH, mount_point.c_str(), "exfat", flags, fs_options.c_str());
     }
-  }
-  else if (check_mmc_is_sdcard(SDEXPRESS_0_TYPE_PATH) == 0) {
+  } else if (check_mmc_is_sdcard(SDEXPRESS_0_TYPE_PATH) == 0) {
     LOG(INFO) << "Mounting sdexpress on " << SDEXPRESS_BLK_0_PATH;
-    rc = mount(SDEXPRESS_BLK_0_PATH,
-               v->mount_point.c_str(),
-               v->fs_type.c_str(),
-               v->flags,
-               v->fs_options.c_str());
-  }
-  else {
+    rc = mount(SDEXPRESS_BLK_0_PATH, mount_point.c_str(), fs_type.c_str(), flags,
+               fs_options.c_str());
+  } else {
     LOG(ERROR) << "Unable to get the block path for sdcard.";
     goto error;
   }
@@ -872,7 +860,7 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
   ui->SetSystemUpdateText(security_update);
 
   int st_cur = 0, st_max = 0;
-  if (!device->GetStage().has_value() &&
+  if (device->GetStage().has_value() &&
       sscanf(device->GetStage().value().c_str(), "%d/%d", &st_cur, &st_max) == 2) {
     ui->SetStage(st_cur, st_max);
   }
